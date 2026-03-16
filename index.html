@@ -4,6 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1">
   <title>每日手册 · Today Well Spent</title>
+
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=Noto+Serif+SC:wght@300;400;500&display=swap" rel="stylesheet">
   <style>
     :root {
@@ -163,6 +164,56 @@
       justify-content: center; gap: 6px; transition: all 0.2s;
     }
     .share-btn:hover { border-color: var(--accent); color: var(--accent-dark); background: var(--accent-light); }
+
+    /* Archive */
+    .archive-fab {
+      position: fixed; top: 16px; right: 16px; z-index: 300;
+      background: white; border: 1.5px solid var(--border);
+      border-radius: 20px; padding: 6px 14px; font-size: 12px;
+      font-weight: 600; color: var(--text-muted); cursor: pointer;
+      box-shadow: 0 2px 12px rgba(0,0,0,0.08); transition: all 0.2s;
+      display: flex; align-items: center; gap: 6px;
+    }
+    .archive-fab:hover { border-color: var(--accent); color: var(--accent-dark); }
+    .archive-overlay {
+      display: none; position: fixed; inset: 0; z-index: 400;
+      background: rgba(0,0,0,0.4); backdrop-filter: blur(4px);
+    }
+    .archive-overlay.open { display: flex; align-items: flex-end; justify-content: center; }
+    .archive-sheet {
+      background: var(--card); border-radius: 24px 24px 0 0;
+      width: 100%; max-width: 600px; max-height: 80vh;
+      padding: 24px 20px; overflow-y: auto;
+      box-shadow: 0 -8px 40px rgba(0,0,0,0.15);
+      animation: slideUp 0.25s ease;
+    }
+    @keyframes slideUp { from { transform: translateY(40px); opacity: 0; } to { transform: translateY(0); opacity: 1; } }
+    .archive-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 20px; }
+    .archive-header h3 { font-size: 17px; font-weight: 700; }
+    .archive-close { font-size: 20px; cursor: pointer; color: var(--text-muted); background: none; border: none; padding: 4px; }
+    .archive-empty { text-align: center; color: var(--text-muted); padding: 40px 0; font-size: 14px; }
+    .archive-item {
+      display: flex; align-items: center; gap: 12px; padding: 12px 14px;
+      border: 1.5px solid var(--border); border-radius: 12px; margin-bottom: 8px;
+      cursor: pointer; transition: all 0.15s; background: var(--bg);
+    }
+    .archive-item:hover { border-color: var(--accent); background: var(--accent-light); }
+    .archive-item.today { border-color: var(--accent); background: var(--accent-light); }
+    .archive-date { font-size: 14px; font-weight: 600; flex: 1; }
+    .archive-meta { font-size: 12px; color: var(--text-muted); }
+    .archive-mood { font-size: 18px; }
+    .archive-stars { font-size: 11px; color: #F59E0B; letter-spacing: -1px; }
+    .archive-progress {
+      width: 40px; height: 4px; background: var(--border); border-radius: 2px; overflow: hidden;
+    }
+    .archive-progress-fill { height: 100%; background: linear-gradient(90deg, var(--accent), var(--accent-dark)); border-radius: 2px; }
+    .viewing-banner {
+      display: none; background: #FEF3C7; border: 1px solid #FCD34D;
+      border-radius: 10px; padding: 8px 14px; margin-bottom: 12px;
+      font-size: 12px; color: #92400E; align-items: center; gap: 8px;
+    }
+    .viewing-banner.show { display: flex; }
+    .viewing-banner button { margin-left: auto; background: none; border: none; font-size: 12px; font-weight: 600; color: #92400E; cursor: pointer; }
     @media (max-width: 480px) {
       .two-col { grid-template-columns: 1fr; }
       .header { padding: 14px 16px 12px; }
@@ -184,6 +235,13 @@
 </div>
 
 <div class="main">
+
+  <!-- Viewing past day banner -->
+  <div class="viewing-banner" id="viewingBanner">
+    <span>👀 正在查看历史记录</span>
+    <span id="viewingDate"></span>
+    <button onclick="returnToday()">← 回到今天</button>
+  </div>
 
   <div class="welcome-banner">
     <div class="welcome-icon">🌿</div>
@@ -361,6 +419,20 @@
 
 </div>
 
+<!-- Archive FAB -->
+<button class="archive-fab" onclick="openArchive()">📚 历史记录</button>
+
+<!-- Archive overlay -->
+<div class="archive-overlay" id="archiveOverlay" onclick="closeArchiveIfOutside(event)">
+  <div class="archive-sheet" id="archiveSheet">
+    <div class="archive-header">
+      <h3>📚 我的日记归档</h3>
+      <button class="archive-close" onclick="closeArchive()">✕</button>
+    </div>
+    <div id="archiveList"></div>
+  </div>
+</div>
+
 <div class="autosave-badge" id="autosaveBadge">✓ 已自动保存</div>
 <button class="save-btn" id="saveBtn" onclick="saveAll()"><span>💾</span> 保存今天</button>
 
@@ -487,6 +559,94 @@
 
   function clearDay() {
     if (confirm('确定要清空今天的记录吗？')) { localStorage.removeItem(KEY); location.reload(); }
+  }
+
+  // ── Archive ──────────────────────────────────────────
+  let viewingKey = null;
+
+  function getAllJournalKeys() {
+    return Object.keys(localStorage)
+      .filter(k => k.startsWith('tws_journal_'))
+      .sort().reverse(); // newest first
+  }
+
+  function openArchive() {
+    const keys = getAllJournalKeys();
+    const list = document.getElementById('archiveList');
+    if (keys.length === 0) {
+      list.innerHTML = '<div class="archive-empty">📭 还没有历史记录<br><small>写下今天的第一篇吧！</small></div>';
+    } else {
+      list.innerHTML = keys.map(k => {
+        const dateStr = k.replace('tws_journal_', '');
+        const d = new Date(dateStr);
+        const isToday = dateStr === TODAY;
+        let data = {};
+        try { data = JSON.parse(localStorage.getItem(k)) || {}; } catch(e) {}
+        const moodEmoji = ['','😔','😐','🙂','😊','🤩'][data.mood || 0] || '';
+        const stars = '⭐'.repeat(data.rating || 0);
+        const filled = countFilled(data);
+        const months = ['1月','2月','3月','4月','5月','6月','7月','8月','9月','10月','11月','12月'];
+        const days = ['周日','周一','周二','周三','周四','周五','周六'];
+        const label = `${d.getFullYear()}年${months[d.getMonth()]}${d.getDate()}日 ${days[d.getDay()]}`;
+        return `<div class="archive-item ${isToday?'today':''}" onclick="loadDay('${k}')">
+          <div class="archive-mood">${moodEmoji || '📔'}</div>
+          <div style="flex:1">
+            <div class="archive-date">${label}${isToday?' · 今天':''}</div>
+            <div class="archive-meta">${data.priority ? data.priority.slice(0,30)+'...' : '未填写优先事项'}</div>
+          </div>
+          <div style="display:flex;flex-direction:column;align-items:flex-end;gap:4px">
+            <div class="archive-stars">${stars}</div>
+            <div class="archive-progress"><div class="archive-progress-fill" style="width:${Math.round(filled/12*100)}%"></div></div>
+          </div>
+        </div>`;
+      }).join('');
+    }
+    document.getElementById('archiveOverlay').classList.add('open');
+  }
+
+  function countFilled(s) {
+    let n = 0;
+    if (s.mood) n++; if (s.energy && s.energy !== 5) n++;
+    if (s.g1) n++; if (s.g2) n++; if (s.g3) n++;
+    if (s.priority) n++; if (s.tasks && s.tasks.some(t=>t.t)) n++;
+    if (s.food) n++; if (s.exercise) n++;
+    if (s.bestMoment) n++; if (s.win) n++; if (s.rating) n++;
+    return n;
+  }
+
+  function closeArchive() { document.getElementById('archiveOverlay').classList.remove('open'); }
+  function closeArchiveIfOutside(e) { if (e.target === document.getElementById('archiveOverlay')) closeArchive(); }
+
+  function loadDay(key) {
+    closeArchive();
+    const dateStr = key.replace('tws_journal_', '');
+    if (dateStr === TODAY) { returnToday(); return; }
+    let data = {};
+    try { data = JSON.parse(localStorage.getItem(key)) || {}; } catch(e) {}
+    state = {...state, ...data};
+    viewingKey = key;
+    renderAll();
+    // Show viewing banner
+    const d = new Date(dateStr);
+    const months = ['1月','2月','3月','4月','5月','6月','7月','8月','9月','10月','11月','12月'];
+    document.getElementById('viewingDate').textContent = `${d.getFullYear()}年${months[d.getMonth()]}${d.getDate()}日`;
+    document.getElementById('viewingBanner').classList.add('show');
+    // Scroll to top
+    window.scrollTo({top:0, behavior:'smooth'});
+    // Disable save for past days
+    document.getElementById('saveBtn').style.opacity = '0.4';
+    document.getElementById('saveBtn').style.pointerEvents = 'none';
+  }
+
+  function returnToday() {
+    viewingKey = null;
+    const saved = localStorage.getItem(KEY);
+    state = {mood:0,energy:5,water:[],g1:'',g2:'',g3:'',priority:'',intention:'',tasks:[{t:'',done:false},{t:'',done:false},{t:'',done:false},{t:'',done:false},{t:'',done:false}],times:{},food:'',exercise:'',exerciseDuration:'',health:'',notes:'',bestMoment:'',win:'',improve:'',rating:0,affirmation:''};
+    if (saved) { try { state = {...state, ...JSON.parse(saved)}; } catch(e) {} }
+    renderAll();
+    document.getElementById('viewingBanner').classList.remove('show');
+    document.getElementById('saveBtn').style.opacity = '';
+    document.getElementById('saveBtn').style.pointerEvents = '';
   }
 
   init();
